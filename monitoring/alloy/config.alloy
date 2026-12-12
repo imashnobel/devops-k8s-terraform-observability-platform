@@ -1,0 +1,60 @@
+// Discover every container through the Docker socket.
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "10s"
+}
+
+// Turn Docker metadata into a SMALL, bounded label set: container + compose service.
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.containers.output
+  forward_to = [loki.process.json.receiver]
+}
+
+loki.process "json" {
+  // Only the app emits JSON; other containers pass through untouched.
+  stage.match {
+    selector = "{service=\"app\"}"
+
+    stage.json {
+      expressions = {
+        level  = "level",
+        path   = "path",
+        status = "status",
+        method = "method",
+      }
+    }
+
+    // LOW cardinality (5 values) -> label. Fast filtering by severity.
+    stage.labels {
+      values = { level = "" }
+    }
+
+    // Higher cardinality -> structured metadata (queryable, NOT indexed as a stream label).
+    stage.structured_metadata {
+      values = { path = "", status = "", method = "" }
+    }
+  }
+
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
