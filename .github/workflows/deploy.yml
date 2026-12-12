@@ -1,0 +1,48 @@
+name: Deploy (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      environment: {required: true, type: string}
+      image: {required: true, type: string}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Find instance
+        id: instance
+        run: |
+          ID=$(aws ec2 describe-instances \
+            --filters "Name=tag:Name,Values=devops-task-${{ inputs.environment }}" "Name=instance-state-name,Values=running" \
+            --query 'Reservations[0].Instances[0].InstanceId' --output text)
+          if [ -z "$ID" ] || [ "$ID" = "None" ]; then echo "No running instance for ${{ inputs.environment }}" >&2; exit 1; fi
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy via SSM (host script rolls back automatically on failed smoke test)
+        run: |
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids "${{ steps.instance.outputs.id }}" \
+            --document-name AWS-RunShellScript \
+            --comment "deploy ${{ inputs.image }}" \
+            --parameters "commands=[\"/opt/app/deploy.sh '${{ inputs.image }}'\"]" \
+            --query 'Command.CommandId' --output text)
+          # `wait` exits non-zero when the command fails; keep going so we can print the output.
+          aws ssm wait command-executed --command-id "$CMD_ID" --instance-id "${{ steps.instance.outputs.id }}" || true
+          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "${{ steps.instance.outputs.id }}" \
+            --query '{Status:Status,Out:StandardOutputContent,Err:StandardErrorContent}' --output text
+          STATUS=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "${{ steps.instance.outputs.id }}" --query Status --output text)
+          if [ "$STATUS" != "Success" ]; then
+            echo "::error::Deployment failed (status=$STATUS). The host rolled back to the previous image."
+            exit 1
+          fi

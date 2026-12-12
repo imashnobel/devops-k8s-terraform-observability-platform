@@ -1,0 +1,88 @@
+name: Build, push and deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write        # GitHub OIDC -> AWS, no long-lived keys
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false   # never cancel a deployment half way
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+
+jobs:
+  build-push:
+    runs-on: ubuntu-24.04
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute version and tags
+        id: vars
+        run: |
+          VERSION=$(cat VERSION)
+          SHORT_SHA=${GITHUB_SHA::7}
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Image tags
+        id: meta
+        run: |
+          REG=${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}
+          # semantic version + commit SHA; no reliance on "latest"
+          echo "tag=${{ steps.vars.outputs.version }}-${{ steps.vars.outputs.short_sha }}" >> "$GITHUB_OUTPUT"
+          echo "image=${REG}:${{ steps.vars.outputs.version }}-${{ steps.vars.outputs.short_sha }}" >> "$GITHUB_OUTPUT"
+          echo "reg=${REG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push (amd64 + arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.reg }}:${{ steps.vars.outputs.version }}-${{ steps.vars.outputs.short_sha }}
+            ${{ steps.meta.outputs.reg }}:sha-${{ steps.vars.outputs.short_sha }}
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.version }}
+            VCS_REF=${{ github.sha }}
+            BUILD_DATE=${{ steps.vars.outputs.date }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+
+  deploy-staging:
+    needs: build-push
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: staging
+      image: ${{ needs.build-push.outputs.image }}
+    secrets: inherit
+
+  deploy-production:
+    needs: [build-push, deploy-staging]
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production      # configure required reviewers on this GitHub Environment
+      image: ${{ needs.build-push.outputs.image }}
+    secrets: inherit
