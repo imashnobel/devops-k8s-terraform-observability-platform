@@ -1,0 +1,2 @@
+# /etc/cron.d/system-health  - alternative to the systemd timer
+*/5 * * * * root HEALTH_LOG=/var/log/system_health/health_log.txt /usr/local/bin/system_health.sh --json >/dev/null 2>&1

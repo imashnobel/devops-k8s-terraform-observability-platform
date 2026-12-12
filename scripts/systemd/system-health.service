@@ -1,0 +1,15 @@
+[Unit]
+Description=Run system_health.sh
+
+[Service]
+Type=oneshot
+Environment=HEALTH_LOG=/var/log/system_health/health_log.txt
+# Exit codes 1 (warning) and 2 (critical) are meaningful, not failures of the unit itself.
+SuccessExitStatus=1 2
+ExecStartPre=/usr/bin/mkdir -p /var/log/system_health
+ExecStart=/usr/local/bin/system_health.sh --json
+# EnvironmentFile=-/etc/default/system-health   # optional: HEALTH_WEBHOOK_URL=...
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/log/system_health
+PrivateTmp=true
