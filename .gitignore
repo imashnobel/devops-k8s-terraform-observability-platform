@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+.coverage
+coverage.xml
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+.env
+k8s/secret.env
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfplan
+health_log.txt*
