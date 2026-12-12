@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euxo pipefail
+
+dnf install -y docker
+systemctl enable --now docker
+
+mkdir -p /opt/app
+cat > /opt/app/deploy.sh <<'DEPLOY'
+${deploy_sh}
+DEPLOY
+chmod 0750 /opt/app/deploy.sh
+
+# Static, non-secret runtime settings for deploy.sh
+cat > /opt/app/app.env <<'ENV'
+AWS_REGION=${region}
+ECR_HOST=${ecr_host}
+LOG_GROUP=${log_group}
+HOST_PORT=${app_port}
+APP_ENV=${environment}
+LOG_LEVEL=${log_level}
+ENV
+
+%{ if app_image != "" ~}
+/opt/app/deploy.sh '${app_image}' || true
+%{ endif ~}
