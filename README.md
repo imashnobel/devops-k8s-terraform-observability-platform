@@ -194,7 +194,7 @@ while true; do curl -s -o /dev/null -w "%{http_code}\n" -H 'Host: devops-task.lo
 
 # terminal 2: build "1.0.1", load it and roll out
 docker build -t devops-task:1.0.1 --build-arg APP_VERSION=1.0.1 . && kind load docker-image devops-task:1.0.1 --name devops
-kubectl -n devops-task set image deploy/app app=devops-task:1.0.1 APP_VERSION=1.0.1 2>/dev/null || true
+kubectl -n devops-task set image deploy/app app=devops-task:1.0.1
 kubectl -n devops-task set env deploy/app APP_VERSION=1.0.1
 kubectl -n devops-task rollout status deploy/app
 kubectl -n devops-task rollout history deploy/app
